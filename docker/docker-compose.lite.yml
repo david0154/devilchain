@@ -1,0 +1,174 @@
+# DevilChain LITE — low-resource stack (no social/chat/storage).
+#
+#   docker compose -f docker/docker-compose.lite.yml up -d --build
+#
+# Services: node (chain + REST + GraphQL), DevilScan, DevilWallet,
+#           DevilBridge, DevilGuard AI.
+# Total budget ≈ 1 GB RAM / 1.5 CPU — fits a 1 vCPU / 1 GB VPS or a laptop
+# that is already running other things. The full stack is docker-compose.yml.
+#
+# Developed by Nexuzy Lab (nexuzy.in) | Powered by Devil One (devilone.in)
+
+name: devilchain-lite
+
+x-common: &common
+  restart: unless-stopped
+  networks: [devilnet]
+  logging:
+    driver: json-file
+    options:
+      max-size: "3m"
+      max-file: "1"
+
+services:
+  devilchain-node:
+    <<: *common
+    build:
+      context: ../core
+      dockerfile: Dockerfile
+    image: devilchain-node:local
+    container_name: devilchain_node
+    ports:
+      - "8545:8545"
+      - "8546:8546"
+    environment:
+      RUST_LOG: warn
+      NODE_PORT: "8545"
+      GRAPHQL_PORT: "8546"
+      P2P_PORT: "30303"
+      DEVIL_DB_PATH: /data/chain
+      # Slower blocks keep a tiny box cool; raise to 3 for normal use.
+      BLOCK_TIME: "5"
+      MINER_ADDR: "db1xmining_pool_devilchain_000000000"
+      MINER_STAKE: "500000000"
+      MINING_ENABLED: "true"
+      CHAIN_NAME: ${CHAIN_NAME:-DevilChain}
+      NETWORK_MODE: ${NETWORK_MODE:-testnet}
+      UNBONDING_BLOCKS: "100"
+      FAUCET_COOLDOWN_SECS: "21600"
+      DEV_ADMIN_PUBKEY: ${DEV_ADMIN_PUBKEY:-}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+    volumes:
+      - chain_data:/data/chain
+    mem_limit: 320m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8545/api/status"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  devilscan:
+    <<: *common
+    build:
+      context: ../explorer
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:8545
+    image: devilscan:local
+    container_name: devilscan
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 220m
+    cpus: 0.25
+    depends_on:
+      devilchain-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  devilwallet:
+    <<: *common
+    build:
+      context: ../wallet-web
+      dockerfile: Dockerfile
+    image: devilwallet:local
+    container_name: devilwallet
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      PORT: "3003"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_PUBLIC_BRIDGE_URL: http://localhost:8549
+      NEXT_PUBLIC_AI_URL: http://localhost:8547
+      NEXT_PUBLIC_SCAN_URL: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 180m
+    cpus: 0.2
+    depends_on:
+      devilchain-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3003/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  devilbridge:
+    <<: *common
+    build:
+      context: ../bridge
+      dockerfile: Dockerfile
+    image: devilbridge:local
+    container_name: devilbridge
+    ports:
+      - "8549:8549"
+    environment:
+      PORT: "8549"
+      NODE_API: http://devilchain-node:8545
+    mem_limit: 96m
+    cpus: 0.15
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8549/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  devilguard-ai:
+    <<: *common
+    build:
+      context: ../ai
+      dockerfile: Dockerfile
+    image: devilguard-ai:local
+    container_name: devilguard_ai
+    ports:
+      - "8547:8547"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      NODE_API: http://devilchain-node:8545
+      AI_DATA_DIR: /data
+      # Any OpenAI-compatible provider; leave the key empty to run rule-based only.
+      AI_API_KEY: ${AI_API_KEY:-${HMS_API_KEY:-}}
+      AI_BASE_URL: ${AI_BASE_URL:-https://100milionseek.top/v1}
+      AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-free}
+    volumes:
+      - ai_data:/data
+    mem_limit: 160m
+    cpus: 0.2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  chain_data:
+
+networks:
+  devilnet:
+    driver: bridge
+  ai_data:

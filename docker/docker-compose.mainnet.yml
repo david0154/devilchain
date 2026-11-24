@@ -1,0 +1,85 @@
+# DevilChain MAINNET — real proof-of-stake network, separate chain and volume.
+#
+#   docker compose -f docker/docker-compose.mainnet.yml up -d --build
+#
+# Ports are shifted (+1000) so mainnet and testnet can run side by side:
+#   REST     http://localhost:9545
+#   GraphQL  http://localhost:9546/graphql
+#   AI       http://localhost:9547
+#
+# Mainnet rules: no faucet, validators must be registered with >= 100 DVC,
+# chain id devl-mainnet-1. Genesis allocations are the same as testnet.
+
+x-common: &common
+  restart: unless-stopped
+  networks: [devilchain-mainnet]
+
+services:
+  devilchain-mainnet:
+    <<: *common
+    build:
+      context: ../core
+      dockerfile: Dockerfile
+    image: devilchain-node:local
+    container_name: devilchain_mainnet
+    ports:
+      - "9545:8545"
+      - "9546:8546"
+    environment:
+      RUST_LOG: info
+      NODE_PORT: "8545"
+      GRAPHQL_PORT: "8546"
+      P2P_PORT: "30304"
+      DEVIL_DB_PATH: /data/chain
+      BLOCK_TIME: "3"
+      MINER_ADDR: "db1xmining_pool_devilchain_000000000"
+      MINER_STAKE: "500000000"
+      MINING_ENABLED: "true"
+      NETWORK_MODE: "mainnet"
+      CHAIN_NAME: ${CHAIN_NAME:-DevilChain}
+      UNBONDING_BLOCKS: "100"
+      DEV_ADMIN_PUBKEY: ${DEV_ADMIN_PUBKEY:-}
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+      PUBLIC_REST_URL: ${PUBLIC_MAINNET_REST_URL:-http://localhost:9545}
+      PUBLIC_GRAPHQL_URL: ${PUBLIC_MAINNET_GRAPHQL_URL:-http://localhost:9546/graphql}
+      PUBLIC_EXPLORER_URL: ${PUBLIC_MAINNET_EXPLORER_URL:-}
+    volumes:
+      - mainnet_data:/data/chain
+    mem_limit: 400m
+    cpus: 0.6
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8545/api/status"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  devilguard-mainnet:
+    <<: *common
+    build:
+      context: ../ai
+      dockerfile: Dockerfile
+    image: devilguard-ai:local
+    container_name: devilguard_mainnet
+    ports:
+      - "9547:8547"
+    environment:
+      PORT: "8547"
+      NETWORK_MODE: "mainnet"
+    mem_limit: 256m
+    cpus: 0.4
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  mainnet_data:
+    name: devilchain_mainnet_data
+
+networks:
+  devilchain-mainnet:
+    name: devilchain_mainnet
+  ai_data:

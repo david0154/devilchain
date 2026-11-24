@@ -1,0 +1,271 @@
+# DevilChain Network — full product stack
+#
+#   docker compose -f docker/docker-compose.yml up --build -d
+#   docker compose -f docker/docker-compose.yml ps
+#
+# Sizes assume a 2 CPU / 2 GB VPS. Compose-level mem_limit/cpus are enforced
+# by `docker compose` (the `deploy:` block only applies under Swarm).
+#
+# Blockchain-only testnet (3 nodes): docker compose up -d   (repo root)
+#
+# Developed by Nexuzy Lab (nexuzy.in) | Powered by Devil One (devilone.in)
+
+name: devilchain
+
+x-common: &common
+  restart: unless-stopped
+  networks: [devilnet]
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "2"
+
+services:
+
+  # ── CORE NODE (mining + REST + GraphQL) ──────────────────────────────────
+  devilchain-node:
+    <<: *common
+    build:
+      context: ../core
+      dockerfile: Dockerfile
+    image: devilchain-node:local
+    container_name: devilchain_node
+    ports:
+      - "8545:8545"
+      - "8546:8546"
+    environment:
+      RUST_LOG: info
+      NODE_PORT: "8545"
+      GRAPHQL_PORT: "8546"
+      P2P_PORT: "30303"
+      DEVIL_DB_PATH: /data/chain
+      BLOCK_TIME: "3"
+      MINER_ADDR: "db1xmining_pool_devilchain_000000000"
+      MINER_STAKE: "500000000"
+      MINING_ENABLED: "true"
+      CHAIN_NAME: ${CHAIN_NAME:-DevilChain}
+      # testnet | mainnet — mainnet disables the faucet and requires registered stake
+      NETWORK_MODE: ${NETWORK_MODE:-testnet}
+      UNBONDING_BLOCKS: "100"
+      FAUCET_COOLDOWN_SECS: "21600"
+      # Ed25519 public key (64 hex) allowed to move treasury funds / list coins
+      DEV_ADMIN_PUBKEY: ${DEV_ADMIN_PUBKEY:-}
+      # Shared secret for the DevilChat/DevilSocial relay (chain-indexed messages)
+      CHAT_RELAY_KEY: ${CHAT_RELAY_KEY:-devilchain-chat-relay-local}
+      # Optional TOTP secret: when set, admin actions also require a 6-digit code
+      ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
+    volumes:
+      - chain_data:/data/chain
+    mem_limit: 400m
+    cpus: 0.6
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8545/api/status"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ── AI GUARD ────────────────────────────────────────────────────────────
+  devilguard-ai:
+    <<: *common
+    build:
+      context: ../ai
+      dockerfile: Dockerfile
+    image: devilguard-ai:local
+    container_name: devilguard_ai
+    ports:
+      - "8547:8547"
+    environment:
+      PYTHONUNBUFFERED: "1"
+      NODE_API: http://devilchain-node:8545
+      AI_DATA_DIR: /data
+      # Any OpenAI-compatible provider; leave the key empty to run rule-based only.
+      AI_API_KEY: ${AI_API_KEY:-${HMS_API_KEY:-}}
+      AI_BASE_URL: ${AI_BASE_URL:-https://100milionseek.top/v1}
+      AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-free}
+    volumes:
+      - ai_data:/data
+    mem_limit: 256m
+    cpus: 0.4
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # ── STORAGE ─────────────────────────────────────────────────────────────
+  devilstorage:
+    <<: *common
+    build:
+      context: ../storage
+      dockerfile: Dockerfile
+    image: devilstorage:local
+    container_name: devilstorage
+    ports:
+      - "8548:8548"
+    environment:
+      RUST_LOG: info
+      STORAGE_PATH: /data/devil-storage
+      PORT: "8548"
+      CAPACITY_GB: "100"
+    volumes:
+      - storage_data:/data/devil-storage
+    mem_limit: 128m
+    cpus: 0.2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8548/stats"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── BRIDGE ──────────────────────────────────────────────────────────────
+  devilbridge:
+    <<: *common
+    build:
+      context: ../bridge
+      dockerfile: Dockerfile
+    image: devilbridge:local
+    container_name: devilbridge
+    ports:
+      - "8549:8549"
+    environment:
+      PORT: "8549"
+      NODE_API: http://devilchain-node:8545
+    mem_limit: 128m
+    cpus: 0.2
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8549/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ── EXPLORER (DevilScan) ────────────────────────────────────────────────
+  devilscan:
+    <<: *common
+    build:
+      context: ../explorer
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=http://localhost:8545
+    image: devilscan:local
+    container_name: devilscan
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 256m
+    cpus: 0.3
+    depends_on:
+      devilchain-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── SOCIAL ──────────────────────────────────────────────────────────────
+  devilsocial:
+    <<: *common
+    build:
+      context: ../social
+      dockerfile: Dockerfile
+    image: devilsocial:local
+    container_name: devilsocial
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_PUBLIC_WALLET_URL: http://localhost:3003
+      STORAGE_URL: http://devilstorage:8548
+      SESSION_SECRET: ${SESSION_SECRET:-devilsocial-local-session-secret-change-me}
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 192m
+    cpus: 0.3
+    depends_on:
+      devilstorage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── WALLET (DevilWallet) ────────────────────────────────────────────────
+  devilwallet:
+    <<: *common
+    build:
+      context: ../wallet-web
+      dockerfile: Dockerfile
+    image: devilwallet:local
+    container_name: devilwallet
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      PORT: "3003"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 192m
+    cpus: 0.2
+    depends_on:
+      devilchain-node:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3003/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── CHAT ────────────────────────────────────────────────────────────────
+  devilchat:
+    <<: *common
+    build:
+      context: ../chat
+      dockerfile: Dockerfile
+    image: devilchat:local
+    container_name: devilchat
+    ports:
+      - "3002:3002"
+    environment:
+      NODE_ENV: production
+      PORT: "3002"
+      NEXT_PUBLIC_API_URL: http://localhost:8545
+      NEXT_PUBLIC_WALLET_URL: http://localhost:3003
+      STORAGE_URL: http://devilstorage:8548
+      NODE_API: http://devilchain-node:8545
+      CHAT_RELAY_KEY: ${CHAT_RELAY_KEY:-devilchain-chat-relay-local}
+      SESSION_SECRET: ${SESSION_SECRET:-devilchat-local-session-secret-change-me}
+      NEXT_TELEMETRY_DISABLED: "1"
+    mem_limit: 192m
+    cpus: 0.2
+    depends_on:
+      devilstorage:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3002/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  chain_data:
+  storage_data:
+  ai_data:
+
+networks:
+  devilnet:
+    driver: bridge

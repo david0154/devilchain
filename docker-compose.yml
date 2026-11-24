@@ -1,0 +1,127 @@
+# DevilChain — 3-node public testnet + DevilGuard AI
+#
+#   docker compose up --build -d
+#   bash docker/start.sh status
+#
+# node1 mines and is the bootstrap seed; node2/node3 are followers that sync
+# over REST gossip (BOOTSTRAP_PEERS). Set MINING_ENABLED=false on a node to
+# keep it read-only. Chain state lives in the node*-data volumes.
+#
+# Full product stack (explorer, social, chat, storage, bridge):
+#   docker compose -f docker/docker-compose.yml up --build -d
+#
+# Developed by Nexuzy Lab (nexuzy.in) | Powered by Devil One (devilone.in)
+
+name: devilchain-testnet
+
+x-node-common: &node-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  networks: [devilnet]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  environment: &node-env
+    RUST_LOG: info
+    NODE_PORT: "8545"
+    GRAPHQL_PORT: "8546"
+    P2P_PORT: "30303"
+    DEVIL_DB_PATH: /data/chain
+    BLOCK_TIME: "3"
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8545/api/status"]
+    interval: 15s
+    timeout: 5s
+    retries: 5
+    start_period: 30s
+
+services:
+
+  # ── DevilGuard AI (optional for the node, used by the apps) ──────────────
+  devilguard-ai:
+    build:
+      context: ./ai
+      dockerfile: Dockerfile
+    image: devilguard-ai:local
+    container_name: devilchain-ai
+    restart: unless-stopped
+    ports:
+      - "8547:8547"
+    networks: [devilnet]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # ── node1: seed + miner ─────────────────────────────────────────────────
+  node1:
+    <<: *node-common
+    image: devilchain-node:local
+    container_name: devilchain-node1
+    ports:
+      - "8545:8545"     # REST API
+      - "8546:8546"     # GraphQL
+    environment:
+      <<: *node-env
+      MINER_ADDR: "db1xmining_pool_devilchain_000000000"
+      MINER_STAKE: "500000000"   # 500 DVC in µDVC
+      MINING_ENABLED: "true"
+      BOOTSTRAP_PEERS: ""
+    volumes:
+      - node1-data:/data/chain
+    depends_on:
+      devilguard-ai:
+        condition: service_started
+
+  # ── node2: follower ─────────────────────────────────────────────────────
+  node2:
+    <<: *node-common
+    image: devilchain-node:local
+    container_name: devilchain-node2
+    ports:
+      - "8555:8545"
+      - "8556:8546"
+    environment:
+      <<: *node-env
+      MINER_ADDR: "db1xnode2_validator_000000000000000"
+      MINING_ENABLED: "false"
+      BOOTSTRAP_PEERS: "node1:8545"
+    volumes:
+      - node2-data:/data/chain
+    depends_on:
+      node1:
+        condition: service_healthy
+
+  # ── node3: follower ─────────────────────────────────────────────────────
+  node3:
+    <<: *node-common
+    image: devilchain-node:local
+    container_name: devilchain-node3
+    ports:
+      - "8565:8545"
+      - "8566:8546"
+    environment:
+      <<: *node-env
+      MINER_ADDR: "db1xnode3_validator_000000000000000"
+      MINING_ENABLED: "false"
+      BOOTSTRAP_PEERS: "node1:8545,node2:8545"
+    volumes:
+      - node3-data:/data/chain
+    depends_on:
+      node1:
+        condition: service_healthy
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+
+networks:
+  devilnet:
+    driver: bridge
