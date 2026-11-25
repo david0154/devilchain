@@ -157,10 +157,21 @@ async def address_trust(address: str) -> Dict[str, Any]:
             add(+5, f"Top-20 holder (rank {h.get('rank')})")
             break
 
+    # The chain's own treasury and genesis/infrastructure allocations are
+    # system-controlled and auditable (admin pubkey + TOTP), so they should not
+    # be scored like an unknown wallet just because they rarely transact.
+    is_system = False
     for fund_key in ("dev_wallet", "dao_wallet", "liquidity_vault", "marketing_wallet"):
         if treasury.get(fund_key) == address:
-            add(+5, "Protocol fund wallet")
+            is_system = True
             break
+    if address.startswith((
+        "db1xecosystem", "db1xmining_pool", "db1xdao_", "db1xdev_",
+        "db1xmarketing_", "db1xliquidity_", "db1xtreasury",
+    )):
+        is_system = True
+    if is_system:
+        add(+30, "Chain infrastructure / owner-operated system wallet (single-system deployment)")
 
     if reports:
         penalty = min(45, 12 * len(reports))

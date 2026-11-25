@@ -9,7 +9,7 @@ use axum::{
     routing::{get, post},
     Router, Json,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
 };
 pub mod rpc;
 pub mod nftchat;
@@ -601,6 +601,16 @@ async fn coin_info(State(_s): State<AppState>)
         "name": "DevilCoin",
         "symbol": "DVC",
         "ticker": "DVL",
+        // DVC is protocol-level money, not a contract token. Wallets, the
+        // explorer and AI Guard all read the same native balances.
+        "type": "native",
+        "contract": serde_json::Value::Null,
+        "contracts": {
+            "on_devilchain": serde_json::Value::Null,
+            "evm_bridge_wrapper": "contracts/DevilCoin.sol (ERC-20, deploy on the EVM chain — bridges only)",
+            "nft": serde_json::Value::Null,
+        },
+        "contract_note": "DevilCoin has no token contract on DevilChain: supply, balances, staking, NFTs and chat are native chain state. The ERC-20 in contracts/DevilCoin.sol exists only as the bridge representation on EVM chains.",
         "decimals": DECIMALS,
         "max_supply": crate::tokenomics::MAX_SUPPLY,
         "block_reward": crate::tokenomics::BLOCK_REWARD,
@@ -1144,7 +1154,7 @@ async fn admin_2fa_disable(
 }
 
 /// Machine-readable chain parameters for wallets, exchanges and explorers.
-async fn chain_params(State(s): State<AppState>)
+async fn chain_params(State(s): State<AppState>, headers: HeaderMap)
     -> (StatusCode, Json<ApiResponse<serde_json::Value>>)
 {
     let bc = s.blockchain.read().unwrap();
@@ -1179,9 +1189,10 @@ async fn chain_params(State(s): State<AppState>)
             },
         },
         "endpoints": {
-            "rest": std::env::var("PUBLIC_REST_URL").unwrap_or_else(|_| "http://localhost:8545".into()),
-            "graphql": std::env::var("PUBLIC_GRAPHQL_URL").unwrap_or_else(|_| "http://localhost:8546/graphql".into()),
-            "explorer": std::env::var("PUBLIC_EXPLORER_URL").unwrap_or_else(|_| "http://localhost:3000".into()),
+            // Auto-detected from the request host unless PUBLIC_*_URL is set.
+            "rest": rpc::service_url(&headers, "PUBLIC_REST_URL", rpc::node_port(), ""),
+            "graphql": rpc::service_url(&headers, "PUBLIC_GRAPHQL_URL", 8546, "/graphql"),
+            "explorer": rpc::service_url(&headers, "PUBLIC_EXPLORER_URL", 3000, ""),
         },
         "features": {
             "faucet": !is_mainnet(),

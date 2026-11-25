@@ -169,7 +169,7 @@ export default function HomePage() {
         {/* COIN STATS */}
         <section>
           <h2 className="text-white/40 text-xs uppercase tracking-widest mb-4">DevilCoin (DVC/DVL)</h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <StatCard label="Total Supply" value="1B DVC" sub="Fixed" />
             <StatCard label="Symbol"       value="DVC/DVL" sub="Native coin" color="#f59e0b" />
             <StatCard label="Decimals"     value={coin?.decimals ?? 6} sub="µDVC units" color="#60a5fa" />
@@ -177,7 +177,14 @@ export default function HomePage() {
             <StatCard label="Min Gas Fee"  value={coin ? `${dvc(coin.min_gas_fee)} DVC` : '0.01 DVC'} sub="Per TX" color="#a78bfa" />
             <StatCard label="Min Stake"    value={coin ? `${dvc(coin.min_stake)} DVC` : '100 DVC'} sub="Validator" color="#fb923c" />
             <StatCard label="Consensus"    value="DHP" sub="PoS+µPoW+AI" color="#f472b6" />
+            <StatCard label="Contract"     value="Native" sub="No token contract" color="#f87171" />
           </div>
+          <p className="text-white/25 text-[11px] mt-3">
+            DVC is the chain&apos;s native coin — balances, staking and NFTs are protocol state, so there is
+            no token contract address. The ERC-20 in <code className="text-white/50">contracts/DevilCoin.sol</code>{' '}
+            is only the bridge representation used on EVM chains.{' '}
+            <Link href="/docs#coin" className="underline text-[#CC0000]">Details</Link>
+          </p>
         </section>
 
         {/* AI SAFETY STRIP */}
@@ -194,6 +201,15 @@ export default function HomePage() {
                   top-holder trust {safety.average_top_holder_trust}/100 · {safety.alerts} alerts ·
                   {' '}{safety.flagged_transactions} flagged tx
                 </p>
+                {safety.score_breakdown && (
+                  <p className="text-white/25 text-[10px] mt-0.5">
+                    base {safety.score_breakdown.base_trust}{' '}
+                    {safety.score_breakdown.holder_bonus_over_base >= 0 ? '+' : '−'}{' '}
+                    {Math.abs(safety.score_breakdown.holder_bonus_over_base)} holder bonus −{' '}
+                    {safety.score_breakdown.alert_penalty} penalty ·{' '}
+                    <Link href="/docs#safety" className="underline">how this is scored</Link>
+                  </p>
+                )}
               </div>
             </div>
             <div className="text-[11px] text-white/35 flex gap-3">

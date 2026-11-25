@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { apiGet, dvc } from '../../lib/api';
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children, id }: { title: string; children: React.ReactNode; id?: string }) {
   return (
-    <section className="bg-[#151515] border border-[#2a0000] rounded-2xl p-5 space-y-3">
+    <section id={id} className="scroll-mt-20 bg-[#151515] border border-[#2a0000] rounded-2xl p-5 space-y-3">
       <h2 className="font-bold text-sm text-white">{title}</h2>
       <div className="text-xs text-white/55 space-y-2 leading-relaxed">{children}</div>
     </section>
@@ -107,8 +107,46 @@ POST ${rest}/api/admin/withdraw  (Ed25519 + optional TOTP)`}</Code>
 }`}</Code>
         </Section>
 
-        <Section title="AI trust scores & investor safety">
+        <Section title="Coin, tokens and contracts" id="coin">
+          <p>
+            <b>DVC is a native coin.</b> DevilChain has no token contract for its own coin: supply,
+            balances, staking, treasury splits, NFTs and chat are protocol state signed with Ed25519.
+            There is no contract address to add to a wallet or to audit —{' '}
+            <code className="text-white/80">GET /api/coin</code> returns{' '}
+            <code className="text-white/80">&quot;contract&quot;: null</code>,{' '}
+            <code className="text-white/80">&quot;type&quot;: &quot;native&quot;</code>.
+          </p>
+          <Code>{`GET /api/coin              native coin facts (type, supply, fees, contract: null)
+GET /api/tokens            admin-listed token registry (metadata, not a contract)
+GET /api/nft               native NFTs — ownership is chain state, no ERC-721
+contracts/DevilCoin.sol    ERC-20 wrapper for EVM-side bridges only
+contracts/DevilBridge.sol  EVM bridge contract (lock / mint on the EVM side)`}</Code>
+          <p>
+            DevilGuard AI has no token and no contract either: it is a scoring service that watches the
+            chain, stores community reports and returns trust scores. To bridge to Ethereum, BSC or
+            Polygon you deploy <code className="text-white/80">DevilCoin.sol</code> on that EVM chain and
+            the relayer mints/burns the wrapped representation there; DVC on DevilChain stays native.
+          </p>
+          <p>
+            Third-party tokens can be listed in the registry with an admin-signed{' '}
+            <code className="text-white/80">admin:token:{'{SYMBOL}'}:{'{timestamp}'}</code> request to{' '}
+            <code className="text-white/80">POST /api/admin/token</code>. Listings are metadata — they do
+            not deploy a contract on DevilChain.
+          </p>
+        </Section>
+
+        <Section title="AI trust scores & investor safety" id="safety">
           <p>DevilGuard scores every wallet 1-100 from on-chain facts plus community reports, and scans every new block and transaction in the background.</p>
+          <p>
+            The explorer&apos;s <b>AI chain safety score</b> is not an audit. It is the average trust score of
+            the top 20 holders, minus 2 points per flagged transaction (max 30):{' '}
+            <code className="text-white/80">score = avg(top 20 holder trust) − penalty</code>. Every wallet
+            starts at a base of 50 and earns points for balance, transaction history, staking, validator
+            status, top-20 rank and protocol-fund ownership. A score around 71 therefore means “no risky
+            wallets or flagged transactions among the biggest holders” — the normal band, not a token audit.
+            <code className="text-white/80"> GET /summary</code> returns the live breakdown{' '}
+            (<code className="text-white/80">score_breakdown</code>).
+          </p>
           <Code>{`GET  ${ai}/trust/{address}          score, grade, auditable factors
 GET  ${ai}/trust/{address}?ai=1       + short LLM risk note
 POST ${ai}/report                    {address, reason, reporter}

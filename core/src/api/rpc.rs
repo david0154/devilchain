@@ -4,7 +4,7 @@
 //! Wallet can *add* the network, read the chain id, balances and transactions.
 //! Transactions are still signed in DevilWallet (Ed25519), not by an EVM key.
 
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{extract::State, http::{HeaderMap, StatusCode}, Json};
 use serde_json::json;
 
 use super::{ApiResponse, AppState};
@@ -37,15 +37,48 @@ pub fn numeric_chain_id() -> u64 {
     if is_mainnet() { 18546 } else { 18545 }
 }
 
-fn rest_url() -> String {
-    let port: u16 = std::env::var("NODE_PORT")
-        .ok().and_then(|v| v.parse().ok()).unwrap_or(8545);
-    std::env::var("PUBLIC_REST_URL").unwrap_or_else(|_| format!("http://localhost:{}", port))
+pub fn node_port() -> u16 {
+    std::env::var("NODE_PORT")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(8545)
+}
+
+/// The host this node was reached on, derived from the request itself.
+/// Empty when the request came in on loopback (a local node has no public IP).
+pub fn request_host(headers: &HeaderMap) -> String {
+    let host = headers.get("x-forwarded-host").or_else(|| headers.get("host"))
+        .and_then(|v| v.to_str().ok()).unwrap_or("").trim();
+    let name = host.split(':').next().unwrap_or("").trim();
+    if name.is_empty() || name == "localhost" || name == "127.0.0.1" || name == "0.0.0.0" {
+        return String::new();
+    }
+    host.to_string()
+}
+
+/// Resolve a public service URL: an explicit `PUBLIC_*_URL` wins, otherwise the
+/// address is auto-detected from the request (server IP / domain + port), so a
+/// VPS deployment never advertises localhost.
+pub fn service_url(headers: &HeaderMap, env_key: &str, port: u16, path: &str) -> String {
+    if let Ok(v) = std::env::var(env_key) {
+        if !v.trim().is_empty() { return v; }
+    }
+    let host = request_host(headers);
+    let (scheme, name) = if host.is_empty() {
+        ("http".to_string(), "localhost".to_string())
+    } else {
+        let scheme = headers.get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| s == "http" || s == "https")
+            .unwrap_or_else(|| "http".to_string());
+        let name = host.split(':').next().unwrap_or("localhost").to_string();
+        (scheme, name)
+    };
+    format!("{}://{}:{}{}", scheme, name, port, path)
 }
 
 /// Everything a wallet needs to add DevilChain as a custom network.
-pub async fn network_info() -> (StatusCode, Json<ApiResponse<serde_json::Value>>) {
-    let rest = rest_url();
+pub async fn network_info(headers: HeaderMap) -> (StatusCode, Json<ApiResponse<serde_json::Value>>) {
+    let rest = service_url(&headers, "PUBLIC_REST_URL", node_port(), "");
     ApiResponse::ok(json!({
         "chain_id":             chain_id_str(),
         "numeric_chain_id":     numeric_chain_id(),
@@ -57,10 +90,8 @@ pub async fn network_info() -> (StatusCode, Json<ApiResponse<serde_json::Value>>
         "rpc_urls":             [rest.clone()],
         "json_rpc":             format!("{}/", rest),
         "rest_api":             rest,
-        "graphql":              std::env::var("PUBLIC_GRAPHQL_URL")
-                                    .unwrap_or_else(|_| "http://localhost:8546/graphql".into()),
-        "explorer":             std::env::var("PUBLIC_EXPLORER_URL")
-                                    .unwrap_or_else(|_| "http://localhost:3000".into()),
+        "graphql":              service_url(&headers, "PUBLIC_GRAPHQL_URL", 8546, "/graphql"),
+        "explorer":             service_url(&headers, "PUBLIC_EXPLORER_URL", 3000, ""),
         "faucet":               !is_mainnet(),
         "evm_compatible":       false,
         "rpc_methods": [

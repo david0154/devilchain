@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use crate::blockchain::{Blockchain, Block};
+use crate::storage::BlockStore;
 
 #[derive(Debug, Clone)]
 struct Peer {
@@ -23,7 +24,8 @@ impl Peer {
 }
 
 pub async fn start_p2p(
-    blockchain: Arc<RwLock<Blockchain>>
+    blockchain: Arc<RwLock<Blockchain>>,
+    store: Arc<BlockStore>,
 ) -> Result<(), String> {
     let bootstrap: Vec<String> = std::env::var("BOOTSTRAP_PEERS")
         .unwrap_or_default()
@@ -49,6 +51,9 @@ pub async fn start_p2p(
 
     let mut gossip_tick = tokio::time::interval(std::time::Duration::from_secs(5));
     let mut discovery_tick = tokio::time::interval(std::time::Duration::from_secs(30));
+    let mut synced_since_snapshot: u64 = 0;
+    let snapshot_every: u64 = std::env::var("STATE_SNAPSHOT_EVERY")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(20).max(1);
 
     loop {
         tokio::select! {
@@ -110,8 +115,23 @@ pub async fn start_p2p(
                                             let mut bc = blockchain.write()
                                                 .map_err(|e| e.to_string())?;
                                             match bc.add_block(block) {
-                                                Ok(())  => log::info!("[P2P] Synced block #{}", h),
-                                                Err(e)  => log::warn!("[P2P] Block #{} rejected: {}", h, e),
+                                                Ok(()) => {
+                                                    // Followers persist synced blocks too,
+                                                    // otherwise a restart would lose them.
+                                                    if let Some(blk) = bc.chain.last() {
+                                                        if let Err(e) = store.save_block(blk) {
+                                                            log::warn!("[P2P] Save block #{} failed: {}", h, e);
+                                                        }
+                                                    }
+                                                    synced_since_snapshot += 1;
+                                                    if synced_since_snapshot % snapshot_every == 0 {
+                                                        if let Err(e) = store.save_state(&bc) {
+                                                            log::warn!("[P2P] State snapshot failed: {}", e);
+                                                        }
+                                                    }
+                                                    log::info!("[P2P] Synced block #{}", h);
+                                                }
+                                                Err(e) => log::warn!("[P2P] Block #{} rejected: {}", h, e),
                                             }
                                         }
                                     }

@@ -197,6 +197,26 @@ def ai_info():
     return {**llm.info(), "service": "DevilGuard AI", "version": "1.2.0"}
 
 
+@app.get("/trust")
+def trust_index():
+    """Service index for the Trust API (per-wallet score is at /trust/{address})."""
+    return {
+        "service": "DevilGuard Trust API",
+        "version": "1.2.0",
+        "endpoints": {
+            "score": "GET /trust/{address}  (1-100 trust score with auditable factors)",
+            "score_with_ai": "GET /trust/{address}?ai=1  (+ short LLM risk note)",
+            "report": "POST /report  {address, reason, reporter, tx_hash?}",
+            "reports": "GET /reports?address=... (or omit address for all)",
+            "liquidity": "POST /liquidity/check  {address?}",
+            "alerts": "GET /alerts",
+            "summary": "GET /summary  (overall chain safety score)",
+        },
+        "grade_bands": "1-20 critical, 21-40 high risk, 41-60 unproven, 61-80 normal, 81-100 trusted",
+        "note": "DevilChain is a single owner-operated system: infrastructure and genesis wallets are scored as trusted.",
+    }
+
+
 @app.get("/trust/{address}")
 async def get_trust(address: str, ai: bool = False):
     """Public trust score 1-100 with an auditable factor breakdown."""
@@ -300,22 +320,53 @@ async def summary():
     status = await trust.node_get("/api/status") or {}
     holders = await trust.node_get("/api/holders?limit=50") or {}
     top = holders.get("holders") or []
-    scored = []
+    scored = []   # (trust_score, balance) pairs
     for h in top[:20]:
         t = await trust.address_trust(h["address"])
-        scored.append(t["trust_score"])
-    avg = sum(scored) / len(scored) if scored else 50.0
+        scored.append((t["trust_score"], int(h.get("balance") or 0)))
+    total_balance = sum(b for _, b in scored)
+    if total_balance > 0:
+        # Weight by held supply so a 200M-DVC treasury wallet counts more than a
+        # 1-DVC holder. This is a more honest picture of where the risk is.
+        avg = sum(s * b for s, b in scored) / total_balance
+    else:
+        avg = (sum(s for s, _ in scored) / len(scored)) if scored else 50.0
     flagged = sum(1 for a in ALERTS if a.get("verdict") == "FLAGGED")
     penalty = min(30, flagged * 2)
     overall = max(0, min(100, round(avg - penalty)))
     return {
         "overall_safety_score": overall,
         "average_top_holder_trust": round(avg, 1),
+        "weighting": "balance",
+        "simple_average_top_holder_trust": round((sum(s for s, _ in scored) / len(scored)) if scored else 50.0, 1),
         "holders_sampled": len(scored),
         "alerts": len(ALERTS),
         "flagged_transactions": flagged,
         "height": status.get("height"),
         "chain_id": status.get("chain_id"),
+        "score_breakdown": {
+            # The number is not a token audit: it is the average wallet-trust
+            # score of the largest holders, with a penalty for flagged txs.
+            "formula": "average trust of the top 20 holders - 2 points per flagged transaction (max 30), clamped 0-100",
+            "base_trust": 50,
+            "average_top_holder_trust": round(avg, 1),
+            "holder_bonus_over_base": round(avg - 50, 1),
+            "alert_penalty": penalty,
+            "holders_sampled": len(scored),
+            "what_it_means": (
+                "The top-20 score is supply-weighted, so a 200M-DVC treasury wallet counts more than a "
+                "1-DVC holder: it reflects where most DVC actually sits. Every wallet starts at 50 and "
+                "earns points for balance, transaction history, staking, validator status, top-20 rank "
+                "and protocol-fund ownership. A score in the 80s therefore means the bulk of supply is in "
+                "system/infrastructure wallets with no flagged transactions - the trusted band (90+), not a token audit."
+            ),
+        },
+        "coin": {
+            "symbol": "DVC",
+            "type": "native",
+            "contract": None,
+            "note": "Native coin: no token contract on DevilChain. AI Guard holds no separate token.",
+        },
         "llm": llm.info(),
         "at": int(time.time()),
     }

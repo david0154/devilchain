@@ -119,12 +119,29 @@ async function unwrap(res: Response) {
   return body;
 }
 
+// Follow the host the browser used (server IP / domain) when the bundled config
+// still points at localhost — no rebuild needed when a node is deployed remotely.
+function nodeBase(): string {
+  if (typeof window === 'undefined') return API;
+  try {
+    const parsed = new URL(API);
+    const loopback =
+      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '0.0.0.0';
+    const host = window.location.hostname;
+    const pageIsLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    if (loopback && !pageIsLoopback) return `${parsed.protocol}//${host}:${parsed.port || 8545}`;
+  } catch {
+    /* fall back to the configured URL */
+  }
+  return API;
+}
+
 export async function apiGet<T = any>(path: string): Promise<T> {
-  return unwrap(await fetch(`${API}${path}`, { cache: 'no-store' })) as Promise<T>;
+  return unwrap(await fetch(`${nodeBase()}${path}`, { cache: 'no-store' })) as Promise<T>;
 }
 
 export async function apiPost<T = any>(path: string, body: any): Promise<T> {
-  return unwrap(await fetch(`${API}${path}`, {
+  return unwrap(await fetch(`${nodeBase()}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

@@ -13,8 +13,18 @@ pub struct BlockStore {
 }
 
 impl BlockStore {
+    /// Open the database with a small, bounded page cache so the node stays
+    /// inside a low-RAM VPS budget (sled otherwise reserves a large cache).
+    /// Override with `SLED_CACHE_MB` (default 32 MB).
     pub fn open(path: &str) -> Result<Self, sled::Error> {
-        Ok(Self { db: sled::open(path)? })
+        let cache_mb: u64 = std::env::var("SLED_CACHE_MB")
+            .ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(32).max(4);
+        let db = sled::Config::new()
+            .path(path)
+            .cache_capacity(cache_mb.saturating_mul(1024 * 1024))
+            .flush_every_ms(Some(2_000))
+            .open()?;
+        Ok(Self { db })
     }
 
     pub fn save_block(&self, block: &Block) -> Result<(), Box<dyn std::error::Error>> {
@@ -32,7 +42,8 @@ impl BlockStore {
     }
 
     pub fn latest_height(&self) -> u64 {
-        self.db.last().ok().flatten()
+        self.db.scan_prefix(b"block:").next_back()
+            .and_then(|r| r.ok())
             .and_then(|(k, _)| {
                 std::str::from_utf8(&k).ok()?
                     .strip_prefix("block:")?.parse().ok()

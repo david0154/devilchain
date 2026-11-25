@@ -6,7 +6,8 @@
 #   bash docker/start.sh all      # whole product stack (auto resource mode)
 #   bash docker/start.sh node     # node + AI only
 #   bash docker/start.sh test     # pytest suite against the running stack
-#   bash docker/start.sh status   # containers + resource usage + health
+#   bash docker/start.sh status   # detected IP + containers + resources + health
+#   bash docker/start.sh urls     # detected server IP + every service IP:port
 #   bash docker/start.sh logs     # follow node + AI logs
 #   bash docker/start.sh stop     # stop everything
 #   bash docker/start.sh clean    # remove containers, volumes, images
@@ -21,11 +22,32 @@ if command -v cygpath >/dev/null 2>&1; then
   CD="$(cygpath -w "$CD")"
 fi
 COMPOSE_FILE="$CD/docker-compose.yml"
+LITE_COMPOSE="$CD/docker-compose.lite.yml"
 # Git Bash on Windows mangles container-side paths; harmless on Linux/macOS.
 export MSYS_NO_PATHCONV=1
 
+# Auto-select the smallest stack that fits this machine's RAM.
+# The full stack is tuned to ~870 MB of limits (all nine services); on a
+# machine below 1.5 GB the lite stack (node, AI, scan, wallet, bridge) is used.
+# Override with DEVIL_COMPOSE=lite or DEVIL_COMPOSE=full.
+auto_compose() {
+  local ram_kb ram_mb
+  ram_kb=$(grep MemTotal /proc/meminfo 2>/dev/null | awk '{print $2}' || echo 2097152)
+  ram_mb=$((ram_kb / 1024))
+  case "${DEVIL_COMPOSE:-auto}" in
+    lite) COMPOSE_FILE="$LITE_COMPOSE" ;;
+    full) COMPOSE_FILE="$CD/docker-compose.yml" ;;
+        *)    if [ "$ram_mb" -lt 1500 ]; then COMPOSE_FILE="$LITE_COMPOSE"; fi ;;
+  esac
+}
+auto_compose
+
 # Quote the compose file: install paths often contain spaces ("Users/Manoj Konark").
 dc() { docker compose -f "$COMPOSE_FILE" "$@"; }
+
+# Is a container from this stack running?
+have() { docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$1"; }
+stack_is_lite() { [ "$COMPOSE_FILE" = "$LITE_COMPOSE" ]; }
 
 banner() {
   echo -e "${RED}${BOLD}"
@@ -62,11 +84,12 @@ check_resources() {
   if [ "$ram_mb" -lt 800 ]; then
     echo -e "  ${YELLOW}⚠  Low RAM detected (<800MB). Starting minimal mode (node + AI only).${RESET}"
     export DEVIL_MODE=minimal
-  elif [ "$ram_mb" -lt 1500 ]; then
-    echo -e "  ${YELLOW}⚠  Limited RAM (<1.5GB). Starting node, AI, storage, bridge, explorer.${RESET}"
+    COMPOSE_FILE="$CD/docker-compose.yml"
+  elif stack_is_lite; then
+    echo -e "  ${YELLOW}⚠  Limited RAM (<1.5GB). Using the lite stack (node, AI, storage, bridge, explorer, wallet).${RESET}"
     export DEVIL_MODE=lite
   else
-    echo -e "  ${GREEN}✓  Resources OK${RESET}"
+    echo -e "  ${GREEN}✓  Resources OK (full stack budget ~870MB)${RESET}"
     export DEVIL_MODE=full
   fi
   echo
@@ -83,19 +106,72 @@ wait_healthy() {
   echo -e " ${GREEN}✓${RESET}"
 }
 
+# Auto-detect the public IP of this server (no hardcoded address).
+detect_public_ip() {
+  local ip="" url
+  for url in https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com; do
+    ip=$(curl -fsS --max-time 3 "$url" 2>/dev/null | tr -d '[:space:]' || true)
+    if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+      echo "$ip"; return 0
+    fi
+  done
+}
+
+# Auto-detect the primary LAN / interface address of this server.
+detect_lan_ip() {
+  local ip=""
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  if [ -z "$ip" ]; then
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null \
+      | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+  fi
+  if [ -z "$ip" ]; then
+    # Git Bash on Windows
+    ip=$(ipconfig 2>/dev/null | grep -i 'IPv4' | head -1 | awk -F: '{print $2}' | tr -d ' \r' || true)
+  fi
+  echo "$ip"
+}
+
 print_urls() {
+  local pub lan ip
+  pub=$(detect_public_ip)
+  lan=$(detect_lan_ip)
+  ip="${pub:-$lan}"
+
   echo -e "\n${GREEN}${BOLD}═══════════════════════════════════════════${RESET}"
   echo -e "${GREEN}  DevilChain Network — All Services Ready${RESET}"
   echo -e "${GREEN}${BOLD}═══════════════════════════════════════════${RESET}"
-  echo -e "  ${CYAN}Node REST API ${RESET}   → http://localhost:8545"
-  echo -e "  ${CYAN}GraphQL       ${RESET}   → http://localhost:8546/graphql"
-  echo -e "  ${CYAN}DevilGuard AI ${RESET}   → http://localhost:8547"
-  echo -e "  ${CYAN}DevilStorage  ${RESET}   → http://localhost:8548"
-  echo -e "  ${CYAN}DevilBridge   ${RESET}   → http://localhost:8549"
-  echo -e "  ${CYAN}DevilScan     ${RESET}   → http://localhost:3000"
-  echo -e "  ${CYAN}DevilSocial   ${RESET}   → http://localhost:3001"
-  echo -e "  ${CYAN}DevilChat     ${RESET}   → http://localhost:3002"
-  echo -e "  ${CYAN}DevilWallet   ${RESET}   → http://localhost:3003"
+  if [ -n "$ip" ]; then
+    echo -e "  ${CYAN}Detected IP   ${RESET}   → ${BOLD}$ip${RESET}${pub:+ (public)}"
+    [ -n "$pub" ] && [ -n "$lan" ] && [ "$lan" != "$pub" ] \
+      && echo -e "  ${CYAN}LAN IP        ${RESET}   → $lan"
+    echo -e "${GREEN}${BOLD}───────────────────────────────────────────${RESET}"
+    have devilchain_node && echo -e "  ${CYAN}Node REST API ${RESET}   → http://$ip:8545"
+    have devilchain_node && echo -e "  ${CYAN}GraphQL       ${RESET}   → http://$ip:8546/graphql"
+    have devilguard_ai   && echo -e "  ${CYAN}DevilGuard AI ${RESET}   → http://$ip:8547"
+    have devilstorage    && echo -e "  ${CYAN}DevilStorage  ${RESET}   → http://$ip:8548"
+    have devilbridge     && echo -e "  ${CYAN}DevilBridge   ${RESET}   → http://$ip:8549"
+    have devilscan       && echo -e "  ${CYAN}DevilScan     ${RESET}   → http://$ip:3000"
+    have devilsocial     && echo -e "  ${CYAN}DevilSocial   ${RESET}   → http://$ip:3001"
+    have devilchat       && echo -e "  ${CYAN}DevilChat     ${RESET}   → http://$ip:3002"
+    have devilwallet     && echo -e "  ${CYAN}DevilWallet   ${RESET}   → http://$ip:3003"
+    echo -e "${GREEN}${BOLD}───────────────────────────────────────────${RESET}"
+    echo -e "  ${YELLOW}Open from any device: http://$ip:3003 (wallet) / :3000 (explorer)${RESET}"
+    if stack_is_lite; then
+      echo -e "  ${YELLOW}Firewall ports (lite stack): 8545 8546 8547 8549 3000 3003${RESET}"
+    else
+      echo -e "  ${YELLOW}Firewall ports: 8545 8546 8547 8548 8549 3000 3001 3002 3003${RESET}"
+    fi
+  fi
+  echo -e "  ${CYAN}Also on this machine (localhost)${RESET}"
+  have devilchain_node && echo -e "    node :8545 · graphql :8546"
+  have devilguard_ai   && echo -e "    ai :8547"
+  have devilstorage    && echo -e "    storage :8548"
+  have devilbridge     && echo -e "    bridge :8549"
+  have devilscan       && echo -e "    scan :3000"
+  have devilsocial     && echo -e "    social :3001"
+  have devilchat       && echo -e "    chat :3002"
+  have devilwallet     && echo -e "    wallet :3003"
   echo -e "${GREEN}${BOLD}═══════════════════════════════════════════${RESET}\n"
 }
 
@@ -105,13 +181,17 @@ cmd_start() {
 
   case "$DEVIL_MODE" in
     minimal) dc up -d --build devilchain-node devilguard-ai ;;
-    lite)    dc up -d --build devilchain-node devilguard-ai devilstorage devilbridge devilscan devilwallet ;;
+    lite)    dc up -d --build ;;
     *)       dc up -d --build ;;
   esac
 
   wait_healthy "node"     "http://localhost:8545/api/status"
   wait_healthy "AI"       "http://localhost:8547/health"  40
-  if [ "$DEVIL_MODE" != "minimal" ]; then
+  if [ "$DEVIL_MODE" = "lite" ]; then
+    wait_healthy "bridge"   "http://localhost:8549/health"  30
+    wait_healthy "explorer" "http://localhost:3000"         60
+    wait_healthy "wallet"   "http://localhost:3003"         60
+  elif [ "$DEVIL_MODE" = "full" ]; then
     wait_healthy "storage"  "http://localhost:8548/stats"   30
     wait_healthy "bridge"   "http://localhost:8549/health"  30
     wait_healthy "explorer" "http://localhost:3000"         60
@@ -125,7 +205,11 @@ cmd_node() {
   echo -e "${CYAN}Starting node + AI only (minimal)...${RESET}"
   dc up -d --build devilchain-node devilguard-ai
   wait_healthy "node" "http://localhost:8545/api/status"
-  echo -e "  ${GREEN}✓ Node ready at http://localhost:8545${RESET}\n"
+  local ip
+  ip=$(detect_public_ip); ip="${ip:-$(detect_lan_ip)}"
+  echo -e "  ${GREEN}✓ Node ready at http://localhost:8545${RESET}"
+  [ -n "$ip" ] && echo -e "  ${GREEN}✓ Reachable from other devices at http://$ip:8545${RESET}"
+  echo
 }
 
 cmd_test() {
@@ -170,7 +254,19 @@ cmd_test() {
   fi
 }
 
+cmd_urls() {
+  print_urls
+}
+
 cmd_status() {
+  local pub lan
+  pub=$(detect_public_ip); lan=$(detect_lan_ip)
+  echo -e "${CYAN}── Detected Address ─────────────────────${RESET}"
+  echo -e "  Public IP : ${pub:-not detected}"
+  echo -e "  LAN IP    : ${lan:-not detected}"
+  echo
+  echo -e "  Stack     : $(stack_is_lite && echo 'lite (node, AI, storage, bridge, explorer, wallet)' || echo 'full (all services)')"
+  echo
   echo -e "${CYAN}── Container Status ─────────────────────${RESET}"
   dc ps
   echo
@@ -181,14 +277,15 @@ cmd_status() {
   echo
   echo -e "${CYAN}── Health Checks ────────────────────────${RESET}"
   for ep in \
-    "Node:http://localhost:8545/api/status" \
-    "GraphQL:http://localhost:8546/graphql" \
-    "AI:http://localhost:8547/health" \
-    "Storage:http://localhost:8548/stats" \
-    "Bridge:http://localhost:8549/health" \
-    "Explorer:http://localhost:3000" \
-    "Wallet:http://localhost:3003"; do
-    name=${ep%%:*}; url=${ep#*:}
+    "Node:http://localhost:8545/api/status:devilchain_node" \
+    "GraphQL:http://localhost:8546/graphql:devilchain_node" \
+    "AI:http://localhost:8547/health:devilguard_ai" \
+    "Storage:http://localhost:8548/stats:devilstorage" \
+    "Bridge:http://localhost:8549/health:devilbridge" \
+    "Explorer:http://localhost:3000:devilscan" \
+    "Wallet:http://localhost:3003:devilwallet"; do
+    name=${ep%%:*}; rest=${ep#*:}; url=${rest%:*}; container=${rest##*:}
+    have "$container" || continue
     if curl -sf "$url" &>/dev/null; then
       echo -e "  ${GREEN}✓ $name${RESET}"
     else
@@ -216,5 +313,6 @@ case "${1:-all}" in
   logs)      cmd_logs   ;;
   stop)      cmd_stop   ;;
   clean)     cmd_clean  ;;
-  *) echo -e "Usage: $0 {all|node|test|status|logs|stop|clean}" ;;
+  ips|urls)  cmd_urls   ;;
+  *) echo -e "Usage: $0 {all|node|test|status|logs|stop|clean|urls}" ;;
 esac

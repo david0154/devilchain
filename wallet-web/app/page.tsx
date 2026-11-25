@@ -6,7 +6,7 @@ import {
   addressFromPublicKey, apiGet, apiPost, decryptSeed, dvc, encryptSeed,
   publicKeyFromSeed, randomSeedHex, signWithSeed, toMicro, txHash,
 } from '../lib/wallet';
-import { AI, SCAN } from '../lib/services';
+import { AI, SCAN, aiBase } from '../lib/services';
 
 const VAULT_KEY = 'devilwallet_vault_v1';
 const ADDR_KEY = 'devilwallet_addr';
@@ -64,7 +64,7 @@ export default function WalletPage() {
 
   useEffect(() => {
     if (!addr) { setTrust(null); return; }
-    fetch(`${AI}/trust/${addr}`)
+    fetch(`${aiBase()}/trust/${addr}`)
       .then((r) => r.json())
       .then(setTrust)
       .catch(() => setTrust(null));
@@ -323,6 +323,7 @@ export default function WalletPage() {
             <a href="/bridge" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Bridge</a>
             <a href="/ai" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">AI Guard</a>
             <a href="/network" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Network</a>
+            <a href="/server" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Server</a>
             <a href="/support" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Support</a>
             <a href="http://localhost:3001" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Social</a>
             <a href="http://localhost:3002" className="hidden sm:inline text-xs text-white/50 hover:text-[#CC0000]">Chat</a>
@@ -572,7 +573,9 @@ export default function WalletPage() {
           DevilWallet · keys stay in your browser ·<br />
           Powered by <b className="text-white/40">Devil One Pvt Ltd</b> · Built by{' '}
           <a className="underline" href="https://nexuzy.in" target="_blank" rel="noreferrer">Nexuzy Lab</a>
-          {' '}· <a className="underline" href="/network">Networks</a> · <a className="underline" href="/support">Support</a><br />
+          {' '}· <a className="underline" href="/network">Networks</a> ·{' '}
+          <a className="underline" href="/server">Server &amp; ports</a> ·{' '}
+          <a className="underline" href="/support">Support</a><br />
           <a className="underline" href="http://localhost:3000">DevilScan</a> ·
           {' '}<a className="underline" href="http://localhost:3001">DevilSocial</a> ·
           {' '}<a className="underline" href="http://localhost:3002">DevilChat</a>

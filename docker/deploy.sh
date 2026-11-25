@@ -7,6 +7,24 @@ set -e
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; RESET='\033[0m'; BOLD='\033[1m'
 
+# ── Auto-detect this server's address (no hardcoded IP) ───────
+detect_public_ip() {
+  local ip="" url
+  for url in https://api.ipify.org https://ifconfig.me/ip https://icanhazip.com; do
+    ip=$(curl -fsS --max-time 3 "$url" 2>/dev/null | tr -d '[:space:]' || true)
+    if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then echo "$ip"; return 0; fi
+  done
+}
+detect_lan_ip() {
+  local ip=""
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+  if [ -z "$ip" ]; then
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null \
+      | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+  fi
+  echo "$ip"
+}
+
 echo -e "${RED}${BOLD}"
 echo "  ██████╗ ███████╗██╗   ██╗██╗██╗      ██████╗██╗  ██╗ █████╗ ██╗███╗   ██╗"
 echo -e "${RESET}"
@@ -82,9 +100,32 @@ cd /opt/devilchain
 echo -e "\n  ${CYAN}Starting DevilChain Network...${RESET}"
 bash docker/start.sh all
 
-echo -e "\n${GREEN}${BOLD}═══════════════════════════════════════${RESET}"
+PUB_IP=$(detect_public_ip)
+LAN_IP=$(detect_lan_ip)
+SERVER_IP="${PUB_IP:-$LAN_IP}"
+
+echo -e "\n${GREEN}${BOLD}═══════════════════════════════════════════${RESET}"
 echo -e "${GREEN}  ✓ DevilChain deployed successfully!${RESET}"
-echo -e "${GREEN}${BOLD}═══════════════════════════════════════${RESET}"
-echo -e "  Explorer → http://$(curl -s ifconfig.me 2>/dev/null || echo localhost):3000"
-echo -e "  Node API → http://$(curl -s ifconfig.me 2>/dev/null || echo localhost):8545"
-echo -e "  To test  → bash docker/start.sh test\n"
+echo -e "${GREEN}${BOLD}═══════════════════════════════════════════${RESET}"
+if [ -n "$SERVER_IP" ]; then
+  echo -e "  ${CYAN}Detected server IP${RESET} → ${BOLD}$SERVER_IP${RESET}${PUB_IP:+ (public)}"
+  [ -n "$PUB_IP" ] && [ -n "$LAN_IP" ] && [ "$LAN_IP" != "$PUB_IP" ] \
+    && echo -e "  ${CYAN}LAN IP${RESET}             → $LAN_IP"
+  echo -e "${GREEN}${BOLD}───────────────────────────────────────────${RESET}"
+  echo -e "  DevilWallet   → http://$SERVER_IP:3003"
+  echo -e "  DevilScan     → http://$SERVER_IP:3000"
+  echo -e "  DevilSocial   → http://$SERVER_IP:3001"
+  echo -e "  DevilChat     → http://$SERVER_IP:3002"
+  echo -e "  Node REST API → http://$SERVER_IP:8545"
+  echo -e "  GraphQL       → http://$SERVER_IP:8546/graphql"
+  echo -e "  DevilGuard AI → http://$SERVER_IP:8547"
+  echo -e "  DevilStorage  → http://$SERVER_IP:8548"
+  echo -e "  DevilBridge   → http://$SERVER_IP:8549"
+  echo -e "${GREEN}${BOLD}───────────────────────────────────────────${RESET}"
+  echo -e "  ${YELLOW}Open firewall ports: 8545 8546 8547 8548 8549 3000 3001 3002 3003${RESET}"
+  echo -e "  ${YELLOW}Wallet → Server & ports page shows the live detection: http://$SERVER_IP:3003/server${RESET}"
+else
+  echo -e "  ${YELLOW}Could not detect a public IP — open http://localhost:3003/server on the server.${RESET}"
+fi
+echo -e "  Re-detect → bash docker/start.sh urls"
+echo -e "  To test   → bash docker/start.sh test\n"

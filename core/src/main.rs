@@ -150,9 +150,10 @@ async fn main() {
     // P2P gossip / sync
     let net_task = {
         let bc = Arc::clone(&blockchain);
+        let st = Arc::clone(&store);
         tokio::spawn(async move {
             loop {
-                match network::start_p2p(Arc::clone(&bc)).await {
+                match network::start_p2p(Arc::clone(&bc), Arc::clone(&st)).await {
                     Ok(())  => {}
                     Err(e)  => log::error!("[P2P] Error: {} — restarting in 5s", e),
                 }

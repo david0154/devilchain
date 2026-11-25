@@ -308,6 +308,7 @@ fn push_message(bc: &mut crate::blockchain::Blockchain, room: String, from: Stri
     let msg = ChatMessage { id: id.clone(), room, from, to, text, timestamp: ts, height, signature, public_key };
     let out = chat_json(&msg);
     bc.chat.push(msg);
+    bc.trim_history();
     out
 }
 

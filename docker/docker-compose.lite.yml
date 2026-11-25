@@ -33,6 +33,12 @@ services:
       - "8546:8546"
     environment:
       RUST_LOG: warn
+      # Low-memory defaults for a 1 GB box
+      MALLOC_ARENA_MAX: "2"
+      SLED_CACHE_MB: "24"
+      MAX_CHAIN_CHAT: "3000"
+      MAX_INTERNAL_TXS: "3000"
+      STATE_SNAPSHOT_EVERY: "20"
       NODE_PORT: "8545"
       GRAPHQL_PORT: "8546"
       P2P_PORT: "30303"
@@ -75,7 +81,8 @@ services:
       PORT: "3000"
       NEXT_PUBLIC_API_URL: http://localhost:8545
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 220m
+      NODE_OPTIONS: --max-old-space-size=96
+    mem_limit: 200m
     cpus: 0.25
     depends_on:
       devilchain-node:
@@ -104,7 +111,8 @@ services:
       NEXT_PUBLIC_AI_URL: http://localhost:8547
       NEXT_PUBLIC_SCAN_URL: http://localhost:3000
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 180m
+      NODE_OPTIONS: --max-old-space-size=64
+    mem_limit: 160m
     cpus: 0.2
     depends_on:
       devilchain-node:
@@ -128,7 +136,7 @@ services:
     environment:
       PORT: "8549"
       NODE_API: http://devilchain-node:8545
-    mem_limit: 96m
+    mem_limit: 112m
     cpus: 0.15
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8549/health"]
@@ -156,7 +164,7 @@ services:
       AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-free}
     volumes:
       - ai_data:/data
-    mem_limit: 160m
+    mem_limit: 144m
     cpus: 0.2
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
@@ -167,8 +175,8 @@ services:
 
 volumes:
   chain_data:
+  ai_data:
 
 networks:
   devilnet:
     driver: bridge
-  ai_data:

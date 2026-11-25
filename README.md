@@ -337,6 +337,29 @@ docker compose -f docker/docker-compose.yml up --build -d
 📖 Local test environment with URLs, test accounts and the AI explanation: **[docs/LOCAL_DEPLOY.md](docs/LOCAL_DEPLOY.md)**
 📖 Full installation, environment variables and troubleshooting: **[docs/DOCKER.md](docs/DOCKER.md)**, or run `bash docker/start.sh all` (auto-detects RAM: minimal / lite / full).
 
+**Deployed on a VPS?** The server IP is detected automatically — no address is hardcoded:
+
+- `bash docker/start.sh urls` (or `status`) prints the public IP, the LAN IP and every service as `IP:port`.
+- DevilWallet → **Server & ports** (`http://<server-ip>:3003/server`) shows the same live detection in the browser: all detected IPs, every service port, and an up/down health check for each service.
+- `docker/deploy.sh` ends with the detected IP and the full URL list after deploying.
+- The node itself advertises the address it was reached on: `GET /api/network` and `GET /api/chain/params` return `http://<server-ip>:8545` (and the matching GraphQL/explorer URLs) instead of `localhost` unless `PUBLIC_REST_URL` / `PUBLIC_GRAPHQL_URL` / `PUBLIC_EXPLORER_URL` are set explicitly.
+
+### Runs on a 1 GB VPS (low-resource)
+
+The full stack's memory **limits** total ~880 MB (node 288 MB, AI 96 MB, storage 48 MB,
+bridge 96 MB, explorer 112 MB, social/chat/wallet 80 MB each) and the node keeps its own
+footprint flat as the chain grows:
+
+- sled page cache capped (`SLED_CACHE_MB=32`) and glibc arenas capped (`MALLOC_ARENA_MAX=2`)
+- one small block append per block plus a full state snapshot every 20 blocks (`STATE_SNAPSHOT_EVERY`), so disk write cost does not grow with chain length; the node replays the blocks after the last snapshot on restart
+- bounded chat / internal-transaction history (`MAX_CHAIN_CHAT`, `MAX_INTERNAL_TXS`, default 5000; blocks, balances and NFTs are never trimmed)
+- Next.js apps bounded with `NODE_OPTIONS=--max-old-space-size=64…96`
+
+`bash docker/start.sh all` auto-selects the stack from RAM: the lite profile
+(`docker/docker-compose.lite.yml`: node, AI, bridge, explorer, wallet, ~940 MB of limits) below 1.5 GB,
+node + AI only below 800 MB, the full nine-service stack otherwise. Force a profile with
+`DEVIL_COMPOSE=lite` or `DEVIL_COMPOSE=full`.
+
 ### Example: Send Transaction
 
 State-changing calls are **Ed25519 signed**. Build
@@ -496,7 +519,7 @@ Admin tooling is developer-only: `POST /api/admin/check` verifies a signed chall
 | Phase 2 | Smart contracts, Staking, NFT support, Validators | ✅ Complete |
 | Phase 3 | DevilGuard AI, AI Node, AI moderation | ✅ Complete |
 | Phase 4 | DevilSocial, DevilChat, DevilID, DevilStorage | ✅ Complete |
-| Phase 5 | DevilBridge, Mainnet launch, DevilOS | 🔄 In Progress |
+| Phase 5 | DevilBridge, Mainnet launch, DevilOS | 🔄 In Progress — bridge relayer + mainnet profile (`docker/docker-compose.mainnet.yml`) and the low-RAM (≤1 GB) stack are live; DevilOS pending |
 
 ---
 

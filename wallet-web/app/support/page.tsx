@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { AI, API, SCAN } from '../../lib/services';
+import { AI, API, SCAN, aiBase } from '../../lib/services';
 
 const FAQ: [string, string][] = [
   ['My transfer says it failed / nothing arrived',
@@ -30,7 +30,7 @@ export default function SupportPage() {
   const report = async () => {
     setMsg(''); setErr('');
     try {
-      const res = await fetch(`${AI}/report`, {
+      const res = await fetch(`${aiBase()}/report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ address: address.trim(), reason: reason.trim(), reporter: 'wallet-support' }),

@@ -116,9 +116,21 @@ pub async fn start_mining(
             Ok(()) => {
                 let h = bc.height() - 1;
 
-                // ✅ Persist the whole chain state so /data/chain is meaningful
-                if let Err(e) = store.save_state(&bc) {
-                    log::warn!("[Storage] Snapshot of block #{} failed: {}", h, e);
+                // ✅ Append the block (cheap) and snapshot the full state every
+                //    STATE_SNAPSHOT_EVERY blocks (default 20). Writing the whole
+                //    chain on every block gets slower as the chain grows, so this
+                //    keeps I/O and CPU flat on a low-RAM node.
+                if let Some(block) = bc.chain.last() {
+                    if let Err(e) = store.save_block(block) {
+                        log::warn!("[Storage] Block #{} write failed: {}", h, e);
+                    }
+                }
+                let snapshot_every: u64 = std::env::var("STATE_SNAPSHOT_EVERY")
+                    .ok().and_then(|v| v.parse().ok()).unwrap_or(20).max(1);
+                if h % snapshot_every == 0 || h == 1 {
+                    if let Err(e) = store.save_state(&bc) {
+                        log::warn!("[Storage] Snapshot at block #{} failed: {}", h, e);
+                    }
                 }
 
                 let bal = bc.ledger.balance(&miner_addr);

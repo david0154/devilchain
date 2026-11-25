@@ -229,7 +229,20 @@ impl Blockchain {
     /// (a faucet credit is not a block, so replaying blocks would not).
     pub fn load_or_default(store: &crate::storage::BlockStore) -> Self {
         match store.load_state() {
-            Some(bc) => {
+            Some(mut bc) => {
+                // Snapshots are taken periodically; blocks written after the
+                // last snapshot are replayed so a hard kill loses nothing but
+                // the block that was being written.
+                let snapshot_height = bc.height();
+                let mut h = snapshot_height;
+                while let Some(block) = store.load_block(h) {
+                    if bc.add_block(block).is_err() { break; }
+                    h += 1;
+                }
+                if h > snapshot_height {
+                    log::info!("[Storage] Replayed {} block(s) after the last snapshot",
+                              h - snapshot_height);
+                }
                 log::info!("[Storage] Restored chain at height {} ({} txs)",
                           bc.height(), bc.tx_index.len());
                 bc
@@ -238,6 +251,26 @@ impl Blockchain {
                 log::info!("[Storage] No saved state — starting from genesis");
                 Self::default()
             }
+        }
+    }
+
+    /// Keep the growing history vectors bounded so a long-running node on a
+    /// 1 GB VPS does not slowly fill memory. Oldest entries are dropped first;
+    /// blocks, balances and NFTs are never trimmed.
+    /// `MAX_CHAIN_CHAT` (default 5000) and `MAX_INTERNAL_TXS` (default 5000).
+    pub fn trim_history(&mut self) {
+        fn cap(key: &str, default: usize) -> usize {
+            std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default).max(50)
+        }
+        let chat_cap = cap("MAX_CHAIN_CHAT", 5_000);
+        if self.chat.len() > chat_cap {
+            let drop_n = self.chat.len() - chat_cap;
+            self.chat.drain(..drop_n);
+        }
+        let tx_cap = cap("MAX_INTERNAL_TXS", 5_000);
+        if self.internal_txs.len() > tx_cap {
+            let drop_n = self.internal_txs.len() - tx_cap;
+            self.internal_txs.drain(..drop_n);
         }
     }
 
@@ -285,7 +318,10 @@ impl Blockchain {
     }
 
     /// Append a settled protocol transfer so it is explorable like any tx.
-    pub fn record_internal_tx(&mut self, tx: Transaction) { self.internal_txs.push(tx); }
+    pub fn record_internal_tx(&mut self, tx: Transaction) {
+        self.internal_txs.push(tx);
+        self.trim_history();
+    }
 
     pub fn add_block(&mut self, mut block: Block) -> Result<(), &'static str> {
         if !block.verify_hash() { return Err("Invalid block hash"); }

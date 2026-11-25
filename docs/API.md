@@ -130,7 +130,7 @@ Node landing page: chain id, height, validator/account counts and an API map.
 
 ### AI (DevilGuard, port 8547)
 
-`GET /trust/{address}` (1-100 trust score with auditable factors),
+`GET /trust` (Trust API index), `GET /trust/{address}` (1-100 trust score with auditable factors),
 `POST /report`, `GET /reports`, `POST /liquidity/check`, `GET /alerts`,
 `GET /summary`, `POST /scan/address|/scan/tx|/scan/contract|/moderate`.
 See [AI.md](AI.md).
@@ -159,7 +159,10 @@ are kept for older dashboards.
 
 ### `GET /api/coin`
 
-Static token parameters plus the live fee split.
+Static token parameters plus the live fee split. `type` is `"native"` and `contract` is `null`:
+DVC has no token contract on DevilChain (supply, balances, staking, NFTs and chat are native
+chain state). The ERC-20 in `contracts/DevilCoin.sol` exists only as the bridge representation on
+EVM chains; `contracts/DevilBridge.sol` is the EVM-side bridge contract.
 
 ```json
 {

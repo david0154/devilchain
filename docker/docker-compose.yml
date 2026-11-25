@@ -36,6 +36,12 @@ services:
       - "8546:8546"
     environment:
       RUST_LOG: info
+      # Low-memory defaults: glibc arenas, sled page cache, bounded history.
+      MALLOC_ARENA_MAX: "2"
+      SLED_CACHE_MB: "32"
+      MAX_CHAIN_CHAT: "5000"
+      MAX_INTERNAL_TXS: "5000"
+      STATE_SNAPSHOT_EVERY: "20"
       NODE_PORT: "8545"
       GRAPHQL_PORT: "8546"
       P2P_PORT: "30303"
@@ -57,7 +63,7 @@ services:
       ADMIN_TOTP_SECRET: ${ADMIN_TOTP_SECRET:-}
     volumes:
       - chain_data:/data/chain
-    mem_limit: 400m
+    mem_limit: 288m
     cpus: 0.6
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8545/api/status"]
@@ -86,7 +92,7 @@ services:
       AI_MODEL: ${AI_MODEL:-deepseek-v4.1-flash-free}
     volumes:
       - ai_data:/data
-    mem_limit: 256m
+    mem_limit: 96m
     cpus: 0.4
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8547/health"]
@@ -112,7 +118,7 @@ services:
       CAPACITY_GB: "100"
     volumes:
       - storage_data:/data/devil-storage
-    mem_limit: 128m
+    mem_limit: 48m
     cpus: 0.2
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8548/stats"]
@@ -134,7 +140,7 @@ services:
     environment:
       PORT: "8549"
       NODE_API: http://devilchain-node:8545
-    mem_limit: 128m
+    mem_limit: 96m
     cpus: 0.2
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8549/health"]
@@ -160,7 +166,8 @@ services:
       PORT: "3000"
       NEXT_PUBLIC_API_URL: http://localhost:8545
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 256m
+      NODE_OPTIONS: --max-old-space-size=96
+    mem_limit: 112m
     cpus: 0.3
     depends_on:
       devilchain-node:
@@ -190,7 +197,8 @@ services:
       STORAGE_URL: http://devilstorage:8548
       SESSION_SECRET: ${SESSION_SECRET:-devilsocial-local-session-secret-change-me}
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 192m
+      NODE_OPTIONS: --max-old-space-size=64
+    mem_limit: 80m
     cpus: 0.3
     depends_on:
       devilstorage:
@@ -217,7 +225,18 @@ services:
       PORT: "3003"
       NEXT_PUBLIC_API_URL: http://localhost:8545
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 192m
+      NODE_OPTIONS: --max-old-space-size=64
+      # Internal URLs probed by /api/server-info (the Server & ports page)
+      NODE_API: http://devilchain-node:8545
+      GRAPHQL_API: http://devilchain-node:8546
+      AI_API: http://devilguard-ai:8547
+      STORAGE_API: http://devilstorage:8548
+      BRIDGE_API: http://devilbridge:8549
+      SCAN_API: http://devilscan:3000
+      SOCIAL_API: http://devilsocial:3001
+      CHAT_API: http://devilchat:3002
+      WALLET_API: http://127.0.0.1:3003
+    mem_limit: 80m
     cpus: 0.2
     depends_on:
       devilchain-node:
@@ -249,7 +268,8 @@ services:
       CHAT_RELAY_KEY: ${CHAT_RELAY_KEY:-devilchain-chat-relay-local}
       SESSION_SECRET: ${SESSION_SECRET:-devilchat-local-session-secret-change-me}
       NEXT_TELEMETRY_DISABLED: "1"
-    mem_limit: 192m
+      NODE_OPTIONS: --max-old-space-size=64
+    mem_limit: 80m
     cpus: 0.2
     depends_on:
       devilstorage:

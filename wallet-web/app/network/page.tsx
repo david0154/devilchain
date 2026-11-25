@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { API, AI, SCAN, BRIDGE, svcGet } from '../../lib/services';
+import { API, AI, SCAN, BRIDGE, apiBase } from '../../lib/services';
 
 export default function NetworkPage() {
   const [net, setNet] = useState<any>(null);
@@ -9,7 +9,7 @@ export default function NetworkPage() {
   const [copied, setCopied] = useState('');
 
   useEffect(() => {
-    fetch(`${API}/api/network`)
+    fetch(`${apiBase()}/api/network`)
       .then((r) => r.json())
       .then((b) => setNet(b?.data ?? b))
       .catch((e) => setErr(e.message));
@@ -48,6 +48,7 @@ export default function NetworkPage() {
           <div className="flex gap-2">
             <a href="/" className="text-xs bg-[#1d1d1d] border border-[#330000] px-3 py-1.5 rounded-lg">Wallet</a>
             <a href="/nft" className="text-xs bg-[#1d1d1d] border border-[#330000] px-3 py-1.5 rounded-lg">NFT</a>
+            <a href="/server" className="text-xs bg-[#1d1d1d] border border-[#330000] px-3 py-1.5 rounded-lg">Server</a>
           </div>
         </header>
 
@@ -113,6 +114,16 @@ export default function NetworkPage() {
               <p><code className="text-white/80">{BRIDGE}/chains</code> — bridge routes</p>
               <p><a className="underline text-[#CC0000]" href={`${SCAN}/docs`}>Full documentation →</a></p>
             </section>
+
+            <section className="bg-[#151515] border border-[#2a0000] rounded-2xl p-5 text-xs space-y-2">
+              <h2 className="font-bold text-sm">This server</h2>
+              <p className="text-white/50">
+                Deployed on a VPS? <a className="underline text-[#CC0000]" href="/server">Server &amp; ports</a>{' '}
+                auto-detects the public/LAN IP of this machine and lists every service with its working IP:port
+                (node 8545, GraphQL 8546, AI 8547, storage 8548, bridge 8549, explorer 3000, social 3001, chat 3002,
+                wallet 3003).
+              </p>
+            </section>
           </>
         )}
 
@@ -121,7 +132,7 @@ export default function NetworkPage() {
           <a className="underline" href="https://nexuzy.in" target="_blank" rel="noreferrer">Nexuzy Lab</a>
           <br />
           <a className="underline" href="/support">Support</a> · <a className="underline" href="/ai">AI Guard</a> ·{' '}
-          <a className="underline" href="/bridge">Bridge</a>
+          <a className="underline" href="/bridge">Bridge</a> · <a className="underline" href="/server">Server &amp; ports</a>
         </footer>
       </div>
     </main>
